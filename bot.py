@@ -263,6 +263,25 @@ Write 2 sentences (one observation, one invitation):"""
 async def on_ready():
     print(f"🌟 {bot.user} has awakened and is observing with care...")
     check_silence.start()
+    keep_alive_ping.start()
+
+@bot.event
+async def on_disconnect():
+    print("⚠️ Bot disconnected from Discord. Will attempt to reconnect...")
+
+@bot.event
+async def on_resumed():
+    print("✅ Bot reconnected to Discord successfully!")
+
+@tasks.loop(minutes=5)
+async def keep_alive_ping():
+    """Ping our own web server to prevent Render from spinning down"""
+    try:
+        import requests
+        requests.get("http://localhost:8080/", timeout=5)
+        print("✅ Keep-alive ping sent")
+    except Exception as e:
+        print(f"Keep-alive ping failed: {e}")
 
 @bot.event
 async def on_message(message):
