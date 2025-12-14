@@ -6,6 +6,8 @@ from datetime import datetime, timedelta
 import asyncio
 import random
 import requests
+from flask import Flask
+from threading import Thread
 
 # Bot setup
 intents = discord.Intents.default()
@@ -155,7 +157,6 @@ def is_quiet_hours():
 
 def generate_ai_question():
     """Generate a unique self-improvement question using free AI (Hugging Face)"""
-    import requests
     
     # Try to use free Hugging Face API first
     try:
@@ -203,7 +204,6 @@ Generate ONE similar question (just the question, nothing else):"""
 
 def craft_intervention_message():
     """Craft a thoughtful intervention message using AI"""
-    import requests
     
     # Generate question first
     question = generate_ai_question()
@@ -450,6 +450,25 @@ async def bot_help(ctx):
     
     await ctx.send(help_text)
 
+# Dummy web server for Render's free tier (Discord bots don't need web ports)
+app = Flask('')
+
+@app.route('/')
+def home():
+    return "🌟 Growth Companion is running!"
+
+@app.route('/health')
+def health():
+    return {"status": "alive", "bot": bot.user.name if bot.user else "starting"}
+
+def run_web():
+    app.run(host='0.0.0.0', port=8080)
+
+def keep_alive():
+    t = Thread(target=run_web)
+    t.daemon = True
+    t.start()
+
 # Run the bot
 if __name__ == "__main__":
     TOKEN = os.getenv("DISCORD_BOT_TOKEN")
@@ -457,4 +476,5 @@ if __name__ == "__main__":
         print("❌ Please set DISCORD_BOT_TOKEN environment variable")
         print("Get your token from: https://discord.com/developers/applications")
     else:
+        keep_alive()  # Start web server first
         bot.run(TOKEN)
