@@ -262,8 +262,11 @@ Write 2 sentences (one observation, one invitation):"""
 @bot.event
 async def on_ready():
     print(f"🌟 {bot.user} has awakened and is observing with care...")
-    check_silence.start()
-    keep_alive_ping.start()
+    if not check_silence.is_running():
+        check_silence.start()
+    if not keep_alive_ping.is_running():
+        keep_alive_ping.start()
+    print("✅ All tasks started successfully!")
 
 @bot.event
 async def on_disconnect():
@@ -277,11 +280,10 @@ async def on_resumed():
 async def keep_alive_ping():
     """Ping our own web server to prevent Render from spinning down"""
     try:
-        import requests
-        requests.get("http://localhost:8080/", timeout=5)
-        print("✅ Keep-alive ping sent")
+        response = requests.get("http://localhost:8080/", timeout=5)
+        print(f"✅ Keep-alive ping sent - Status: {response.status_code}")
     except Exception as e:
-        print(f"Keep-alive ping failed: {e}")
+        print(f"⚠️ Keep-alive ping failed: {e}")
 
 @bot.event
 async def on_message(message):
