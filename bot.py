@@ -21,7 +21,8 @@ CONFIG = {
     "check_interval_minutes": 30,  # Check every 30 minutes
     "quiet_hours_enabled": False,  # Disabled for international servers
     "max_questions_per_day": 2,
-    "engagement_cooldown_hours": 6
+    "engagement_cooldown_hours": 6,
+    "ping_role_name": "🧸 Chat Revive"  # Role to ping when posting
 }
 
 # Memory storage
@@ -202,11 +203,18 @@ Generate ONE similar question (just the question, nothing else):"""
     
     return random.choice(available_questions)
 
-def craft_intervention_message():
+def craft_intervention_message(guild=None):
     """Craft a thoughtful intervention message using AI"""
     
     # Generate question first
     question = generate_ai_question()
+    
+    # Get ping role if guild provided
+    ping_text = ""
+    if guild and CONFIG.get("ping_role_name"):
+        role = discord.utils.get(guild.roles, name=CONFIG["ping_role_name"])
+        if role:
+            ping_text = f"{role.mention} "
     
     # Try to generate personalized opening/closing with AI
     try:
@@ -237,7 +245,7 @@ Write 2 sentences (one observation, one invitation):"""
                 if len(lines) >= 2:
                     opening = lines[0]
                     closing = lines[1]
-                    message = f"✨ {opening}\n\n💭 **{question}**\n\n{closing}"
+                    message = f"{ping_text}✨ {opening}\n\n💭 **{question}**\n\n{closing}"
                     memory.add_asked_question(question)
                     return message, question
     except Exception as e:
@@ -246,7 +254,7 @@ Write 2 sentences (one observation, one invitation):"""
     # Fallback
     opening = random.choice(OPENING_LINES)
     closing = random.choice(CLOSING_INVITATIONS)
-    message = f"✨ {opening}\n\n💭 **{question}**\n\n{closing}"
+    message = f"{ping_text}✨ {opening}\n\n💭 **{question}**\n\n{closing}"
     
     memory.add_asked_question(question)
     return message, question
@@ -299,7 +307,7 @@ async def check_silence():
             
             # Send intervention message
             try:
-                intervention_msg, question = craft_intervention_message()
+                intervention_msg, question = craft_intervention_message(guild)
                 await channel.send(intervention_msg)
                 memory.update_last_intervention(channel.id)
                 
@@ -381,7 +389,7 @@ async def test_intervention(ctx):
         await ctx.send("🔒 This command is only available to moderators.")
         return
     
-    intervention_msg, question = craft_intervention_message()
+    intervention_msg, question = craft_intervention_message(ctx.guild)
     await ctx.send(intervention_msg)
     await ctx.send("_✅ This was a manual test. Normal autonomous operation continues._")
 
@@ -445,6 +453,8 @@ async def bot_help(ctx):
 
 **📊 Available to Everyone:**
 • `!stats` - View engagement statistics
+• `!joinreflections` - Get pinged when bot posts questions
+• `!leavereflections` - Stop getting pinged
 • `!bothelp` - Show this help message
 """
     
@@ -457,11 +467,85 @@ async def bot_help(ctx):
 • `!tone [style]` - Change bot personality (playful/serious/introspective/motivational)
 • `!setsilence [minutes]` - Change silence detection threshold
 • `!setcooldown [hours]` - Change cooldown between interventions
+• `!setpingrole [role name]` - Change which role gets pinged
 """
     else:
         help_text += "\n_🔒 Additional moderator commands are available to server staff._"
     
     await ctx.send(help_text)
+
+@bot.command(name="joinreflections")
+async def join_reflections(ctx):
+    """Join the reflection pings (Everyone can use)"""
+    role_name = CONFIG.get("ping_role_name")
+    if not role_name:
+        await ctx.send("❌ No ping role has been configured yet. Ask a moderator to set one with `!setpingrole`.")
+        return
+    
+    role = discord.utils.get(ctx.guild.roles, name=role_name)
+    
+    if not role:
+        await ctx.send(f"❌ The role `{role_name}` doesn't exist. Ask a moderator to create it or set a different role with `!setpingrole`.")
+        return
+    
+    if role in ctx.author.roles:
+        await ctx.send(f"✨ You're already in {role.mention}! You'll get pinged when I post reflection questions.")
+        return
+    
+    try:
+        await ctx.author.add_roles(role)
+        await ctx.send(f"🎉 You've joined {role.mention}! You'll now be notified when I post reflection questions. Use `!leavereflections` anytime to opt out.")
+    except discord.Forbidden:
+        await ctx.send("❌ I don't have permission to assign roles. Ask a moderator to check my role permissions.")
+    except Exception as e:
+        await ctx.send(f"❌ Something went wrong: {e}")
+
+@bot.command(name="leavereflections")
+async def leave_reflections(ctx):
+    """Leave the reflection pings (Everyone can use)"""
+    role_name = CONFIG.get("ping_role_name")
+    if not role_name:
+        await ctx.send("❌ No ping role has been configured.")
+        return
+    
+    role = discord.utils.get(ctx.guild.roles, name=role_name)
+    
+    if not role:
+        await ctx.send(f"❌ The role `{role_name}` doesn't exist.")
+        return
+    
+    if role not in ctx.author.roles:
+        await ctx.send(f"You're not in {role.mention}, so there's nothing to leave!")
+        return
+    
+    try:
+        await ctx.author.remove_roles(role)
+        await ctx.send(f"👋 You've left {role.mention}. You won't be pinged anymore. Use `!joinreflections` if you change your mind!")
+    except discord.Forbidden:
+        await ctx.send("❌ I don't have permission to remove roles. Ask a moderator to check my role permissions.")
+    except Exception as e:
+        await ctx.send(f"❌ Something went wrong: {e}")
+
+@bot.command(name="setpingrole")
+async def set_ping_role(ctx, *, role_name: str = None):
+    """Set which role to ping when posting questions (Mods only)"""
+    if not is_mod(ctx):
+        await ctx.send("🔒 This command is only available to moderators.")
+        return
+    
+    if role_name is None:
+        current = CONFIG.get("ping_role_name", "Not set")
+        await ctx.send(f"Current ping role: **{current}**\nUsage: `!setpingrole [role name]`\nExample: `!setpingrole Chat Revive`")
+        return
+    
+    # Check if role exists
+    role = discord.utils.get(ctx.guild.roles, name=role_name)
+    if not role:
+        await ctx.send(f"❌ I couldn't find a role named `{role_name}`. Make sure it exists first!")
+        return
+    
+    CONFIG["ping_role_name"] = role_name
+    await ctx.send(f"✨ Ping role set to {role.mention}! I'll ping this role when posting reflection questions.\n\nMembers can use `!joinreflections` to opt-in and `!leavereflections` to opt-out.")
 
 # Dummy web server for Render's free tier (Discord bots don't need web ports)
 app = Flask('')
