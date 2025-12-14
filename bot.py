@@ -313,9 +313,21 @@ async def check_silence():
             except Exception as e:
                 print(f"Error sending message to {channel.name}: {e}")
 
+def is_mod(ctx):
+    """Check if user has moderator permissions"""
+    return ctx.author.guild_permissions.manage_messages or ctx.author.guild_permissions.administrator
+
 @bot.command(name="tone")
-async def set_tone(ctx, tone: str):
-    """Adjust the bot's communication style"""
+async def set_tone(ctx, tone: str = None):
+    """Adjust the bot's communication style (Mods only)"""
+    if not is_mod(ctx):
+        await ctx.send("🔒 This command is only available to moderators.")
+        return
+    
+    if tone is None:
+        await ctx.send("**Available tones:** playful, serious, introspective, motivational\nUsage: `!tone [tone]`")
+        return
+    
     valid_tones = ["playful", "serious", "introspective", "motivational"]
     if tone.lower() not in valid_tones:
         await ctx.send(f"Please choose from: {', '.join(valid_tones)}")
@@ -327,20 +339,28 @@ async def set_tone(ctx, tone: str):
 
 @bot.command(name="pause")
 async def pause_bot(ctx):
-    """Pause the bot's interventions"""
+    """Pause the bot's interventions (Mods only)"""
+    if not is_mod(ctx):
+        await ctx.send("🔒 This command is only available to moderators.")
+        return
+    
     check_silence.cancel()
     await ctx.send("🌙 I'll step back and observe silently for now. Use `!resume` when you'd like me to re-engage.")
 
 @bot.command(name="resume")
 async def resume_bot(ctx):
-    """Resume the bot's interventions"""
+    """Resume the bot's interventions (Mods only)"""
+    if not is_mod(ctx):
+        await ctx.send("🔒 This command is only available to moderators.")
+        return
+    
     if not check_silence.is_running():
         check_silence.start()
     await ctx.send("✨ I'm back and listening. I'll continue to hold space for meaningful conversations.")
 
 @bot.command(name="stats")
 async def show_stats(ctx):
-    """Show engagement statistics"""
+    """Show engagement statistics (Everyone can use)"""
     channel_stats = memory.data["engagement_stats"].get(str(ctx.channel.id), [])
     if not channel_stats:
         await ctx.send("I haven't gathered enough data yet to share insights.")
@@ -353,6 +373,82 @@ async def show_stats(ctx):
                    f"• Total prompts shared: {total_interventions}\n"
                    f"• Average engagement: {avg_responses:.1f} responses\n"
                    f"• Questions asked: {len(memory.data['asked_questions'])}")
+
+@bot.command(name="testnow")
+async def test_intervention(ctx):
+    """Manually trigger an intervention message for testing (Mods only)"""
+    if not is_mod(ctx):
+        await ctx.send("🔒 This command is only available to moderators.")
+        return
+    
+    intervention_msg, question = craft_intervention_message()
+    await ctx.send(intervention_msg)
+    await ctx.send("_✅ This was a manual test. Normal autonomous operation continues._")
+
+@bot.command(name="setcooldown")
+async def set_cooldown(ctx, hours: int = None):
+    """Change the cooldown between interventions in hours (Mods only)"""
+    if not is_mod(ctx):
+        await ctx.send("🔒 This command is only available to moderators.")
+        return
+    
+    if hours is None:
+        current = CONFIG["engagement_cooldown_hours"]
+        await ctx.send(f"Current cooldown: **{current} hours**\nUsage: `!setcooldown [hours]`")
+        return
+    
+    if hours < 1 or hours > 24:
+        await ctx.send("Please set a cooldown between 1 and 24 hours.")
+        return
+    
+    CONFIG["engagement_cooldown_hours"] = hours
+    await ctx.send(f"✨ Cooldown updated to **{hours} hours** between interventions.")
+
+@bot.command(name="setsilence")
+async def set_silence(ctx, minutes: int = None):
+    """Change how long to wait before intervening (Mods only)"""
+    if not is_mod(ctx):
+        await ctx.send("🔒 This command is only available to moderators.")
+        return
+    
+    if minutes is None:
+        current = CONFIG["silence_threshold_minutes"]
+        await ctx.send(f"Current silence threshold: **{current} minutes**\nUsage: `!setsilence [minutes]`")
+        return
+    
+    if minutes < 5 or minutes > 1440:
+        await ctx.send("Please set a threshold between 5 minutes and 24 hours (1440 minutes).")
+        return
+    
+    CONFIG["silence_threshold_minutes"] = minutes
+    await ctx.send(f"✨ Silence threshold updated to **{minutes} minutes**.")
+
+@bot.command(name="bothelp")
+async def bot_help(ctx):
+    """Show all available commands (Everyone can use)"""
+    is_moderator = is_mod(ctx)
+    
+    help_text = """🌟 **Growth Companion Commands**
+
+**📊 Available to Everyone:**
+• `!stats` - View engagement statistics
+• `!bothelp` - Show this help message
+"""
+    
+    if is_moderator:
+        help_text += """
+**🔧 Moderator Commands:**
+• `!testnow` - Instantly trigger a test message
+• `!pause` - Pause automatic interventions
+• `!resume` - Resume automatic interventions
+• `!tone [style]` - Change bot personality (playful/serious/introspective/motivational)
+• `!setsilence [minutes]` - Change silence detection threshold
+• `!setcooldown [hours]` - Change cooldown between interventions
+"""
+    else:
+        help_text += "\n_🔒 Additional moderator commands are available to server staff._"
+    
+    await ctx.send(help_text)
 
 # Run the bot
 if __name__ == "__main__":
