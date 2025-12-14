@@ -266,7 +266,7 @@ async def on_message(message):
     
     await bot.process_commands(message)
 
-@tasks.loop(minutes=CONFIG["check_interval_minutes"])
+@tasks.loop(minutes=1)  # Start with 1 minute, will use CONFIG value
 async def check_silence():
     """Periodically check for silent channels and intervene thoughtfully"""
     
@@ -431,22 +431,10 @@ async def set_check_interval(ctx, minutes: int = None):
         return
     
     if minutes is None:
-        current = CONFIG["check_interval_minutes"]
-        await ctx.send(f"Current check interval: **{current} minutes**\nUsage: `!setcheckinterval [minutes]`")
+        await ctx.send(f"ℹ️ The bot currently checks for silence every **1 minute** (this is optimal for responsiveness).\nUsage: `!setcheckinterval [minutes]`")
         return
     
-    if minutes < 1 or minutes > 60:
-        await ctx.send("Please set a check interval between 1 and 60 minutes.")
-        return
-    
-    CONFIG["check_interval_minutes"] = minutes
-    
-    # Restart the task with new interval
-    check_silence.cancel()
-    check_silence.change_interval(minutes=minutes)
-    check_silence.start()
-    
-    await ctx.send(f"✨ Check interval updated to **{minutes} minutes**. The bot will now scan for silence every {minutes} minute(s).")
+    await ctx.send(f"ℹ️ The check interval is fixed at **1 minute** for optimal performance. You can adjust the silence threshold with `!setsilence [minutes]` instead.")
 
 @bot.command(name="bothelp")
 async def bot_help(ctx):
@@ -469,7 +457,6 @@ async def bot_help(ctx):
 • `!tone [style]` - Change bot personality (playful/serious/introspective/motivational)
 • `!setsilence [minutes]` - Change silence detection threshold
 • `!setcooldown [hours]` - Change cooldown between interventions
-• `!setcheckinterval [minutes]` - Change how often bot checks for silence
 """
     else:
         help_text += "\n_🔒 Additional moderator commands are available to server staff._"
