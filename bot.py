@@ -1,0 +1,364 @@
+import discord
+from discord.ext import commands, tasks
+import json
+import os
+from datetime import datetime, timedelta
+import asyncio
+import random
+import requests
+
+# Bot setup
+intents = discord.Intents.default()
+intents.message_content = True
+intents.members = True
+bot = commands.Bot(command_prefix="!", intents=intents)
+
+# Configuration
+CONFIG = {
+    "silence_threshold_minutes": 180,  # 3 hours of silence
+    "check_interval_minutes": 30,  # Check every 30 minutes
+    "quiet_hours_enabled": False,  # Disabled for international servers
+    "max_questions_per_day": 2,
+    "engagement_cooldown_hours": 6
+}
+
+# Memory storage
+class BotMemory:
+    def __init__(self):
+        self.file_path = "bot_memory.json"
+        self.data = self.load_memory()
+    
+    def load_memory(self):
+        if os.path.exists(self.file_path):
+            with open(self.file_path, 'r') as f:
+                return json.load(f)
+        return {
+            "asked_questions": [],
+            "last_message_time": {},
+            "last_intervention_time": {},
+            "engagement_stats": {},
+            "server_tone": {}
+        }
+    
+    def save_memory(self):
+        with open(self.file_path, 'w') as f:
+            json.dump(self.data, f, indent=2)
+    
+    def add_asked_question(self, question):
+        self.data["asked_questions"].append({
+            "question": question,
+            "timestamp": datetime.now().isoformat()
+        })
+        if len(self.data["asked_questions"]) > 100:
+            self.data["asked_questions"] = self.data["asked_questions"][-100:]
+        self.save_memory()
+    
+    def question_was_asked_recently(self, question, days=30):
+        cutoff = datetime.now() - timedelta(days=days)
+        for q in self.data["asked_questions"]:
+            q_time = datetime.fromisoformat(q["timestamp"])
+            if q_time > cutoff and q["question"] == question:
+                return True
+        return False
+    
+    def update_last_message(self, channel_id):
+        self.data["last_message_time"][str(channel_id)] = datetime.now().isoformat()
+        self.save_memory()
+    
+    def get_last_message_time(self, channel_id):
+        time_str = self.data["last_message_time"].get(str(channel_id))
+        if time_str:
+            return datetime.fromisoformat(time_str)
+        return None
+    
+    def update_last_intervention(self, channel_id):
+        self.data["last_intervention_time"][str(channel_id)] = datetime.now().isoformat()
+        self.save_memory()
+    
+    def get_last_intervention_time(self, channel_id):
+        time_str = self.data["last_intervention_time"].get(str(channel_id))
+        if time_str:
+            return datetime.fromisoformat(time_str)
+        return None
+    
+    def track_engagement(self, channel_id, question, response_count):
+        if str(channel_id) not in self.data["engagement_stats"]:
+            self.data["engagement_stats"][str(channel_id)] = []
+        
+        self.data["engagement_stats"][str(channel_id)].append({
+            "question": question,
+            "responses": response_count,
+            "timestamp": datetime.now().isoformat()
+        })
+        self.save_memory()
+
+memory = BotMemory()
+
+# Question templates with multiple variations
+QUESTION_TEMPLATES = {
+    "reflection": [
+        "What's one small change you've made recently that quietly improved your life?",
+        "If you could go back and give yourself advice one year ago, what would it be?",
+        "What's a belief you held strongly that you've changed your mind about?",
+        "What's something you've learned about yourself in the past month?",
+        "What pattern in your life are you trying to break right now?",
+    ],
+    "growth": [
+        "What's one skill you're developing right now, and why does it matter to you?",
+        "What does 'being better' mean to you at this stage of your life?",
+        "What's a fear you've been facing lately, even in small ways?",
+        "What would your life look like if you acted on your values more consistently?",
+        "What's one thing you're learning to let go of?",
+    ],
+    "connection": [
+        "Who's someone you've been meaning to reach out to, and what's stopping you?",
+        "What's a conversation you've been avoiding that you know you need to have?",
+        "How do you know when you're truly being yourself around others?",
+        "What kind of person do you want to be in your relationships?",
+        "What's something you wish people understood about you?",
+    ],
+    "purpose": [
+        "What would you do differently if you stopped waiting for the 'right time'?",
+        "What legacy do you want to leave in the small, daily interactions you have?",
+        "If your days were numbered, what would become urgent?",
+        "What problem in the world feels personal to you?",
+        "What makes you feel most alive?",
+    ],
+    "mindfulness": [
+        "What are you taking for granted right now that you'd miss if it was gone?",
+        "When was the last time you felt truly present?",
+        "What does rest mean to you, and are you getting enough of it?",
+        "What story are you telling yourself that might not be completely true?",
+        "What would change if you were more honest with yourself?",
+    ]
+}
+
+OPENING_LINES = [
+    "I've noticed things have quieted down — sometimes that means we're thinking deeply.",
+    "The silence here feels contemplative. Maybe we're all processing something.",
+    "It's been peaceful here lately. Sometimes the quietest moments hold the most growth.",
+    "I sense the stillness. Often that's when the most important realizations happen.",
+    "The chat's been resting. Perhaps we're all gathering our thoughts.",
+]
+
+CLOSING_INVITATIONS = [
+    "If you're up for it, share one thing that's been on your mind lately. No pressure — just space.",
+    "Feel free to drop a thought if something resonates. This is a judgment-free zone.",
+    "If anything lands for you, share it. Even a small reflection can spark something beautiful.",
+    "Your thoughts are welcome here whenever you're ready to share them.",
+    "If you feel moved to respond, I'm listening. If not, that's perfectly okay too.",
+]
+
+def is_quiet_hours():
+    """Check if it's currently during quiet hours"""
+    return False  # Always active for international servers
+
+def generate_ai_question():
+    """Generate a unique self-improvement question using free AI (Hugging Face)"""
+    import requests
+    
+    # Try to use free Hugging Face API first
+    try:
+        API_URL = "https://api-inference.huggingface.co/models/mistralai/Mistral-7B-Instruct-v0.2"
+        
+        prompt = """Generate one profound, thought-provoking self-improvement question. 
+Make it deeply personal and reflective. Examples of good questions:
+- "What's one small change you've made recently that quietly improved your life?"
+- "What pattern in your life are you trying to break right now?"
+- "What would change if you were more honest with yourself?"
+
+Generate ONE similar question (just the question, nothing else):"""
+
+        response = requests.post(
+            API_URL,
+            headers={"Content-Type": "application/json"},
+            json={"inputs": prompt, "parameters": {"max_new_tokens": 100, "temperature": 0.9}},
+            timeout=10
+        )
+        
+        if response.status_code == 200:
+            result = response.json()
+            if isinstance(result, list) and len(result) > 0:
+                generated = result[0].get("generated_text", "")
+                # Extract just the question
+                question = generated.split("Generate ONE similar question")[-1].strip()
+                question = question.split("\n")[0].strip('"\'')
+                
+                if len(question) > 20 and "?" in question:
+                    return question
+    except Exception as e:
+        print(f"AI generation failed: {e}, using fallback")
+    
+    # Fallback to curated questions
+    all_questions = []
+    for category in QUESTION_TEMPLATES.values():
+        all_questions.extend(category)
+    
+    available_questions = [q for q in all_questions if not memory.question_was_asked_recently(q)]
+    
+    if not available_questions:
+        available_questions = all_questions
+    
+    return random.choice(available_questions)
+
+def craft_intervention_message():
+    """Craft a thoughtful intervention message using AI"""
+    import requests
+    
+    # Generate question first
+    question = generate_ai_question()
+    
+    # Try to generate personalized opening/closing with AI
+    try:
+        API_URL = "https://api-inference.huggingface.co/models/mistralai/Mistral-7B-Instruct-v0.2"
+        
+        prompt = f"""You're a wise, empathetic community presence. The chat has been quiet. Write a warm, brief observation about silence (1 sentence) and a gentle invitation to engage (1 sentence).
+
+Be authentic, not corporate. Examples:
+"I've noticed things have quieted down — sometimes that means we're thinking deeply."
+"If you're up for it, share one thing that's been on your mind lately. No pressure — just space."
+
+Write 2 sentences (one observation, one invitation):"""
+
+        response = requests.post(
+            API_URL,
+            headers={"Content-Type": "application/json"},
+            json={"inputs": prompt, "parameters": {"max_new_tokens": 100, "temperature": 0.8}},
+            timeout=10
+        )
+        
+        if response.status_code == 200:
+            result = response.json()
+            if isinstance(result, list) and len(result) > 0:
+                generated = result[0].get("generated_text", "")
+                lines = generated.split("Write 2 sentences")[-1].strip().split("\n")
+                lines = [l.strip('"\'') for l in lines if l.strip() and len(l.strip()) > 10]
+                
+                if len(lines) >= 2:
+                    opening = lines[0]
+                    closing = lines[1]
+                    message = f"✨ {opening}\n\n💭 **{question}**\n\n{closing}"
+                    memory.add_asked_question(question)
+                    return message, question
+    except Exception as e:
+        print(f"AI message generation failed: {e}, using fallback")
+    
+    # Fallback
+    opening = random.choice(OPENING_LINES)
+    closing = random.choice(CLOSING_INVITATIONS)
+    message = f"✨ {opening}\n\n💭 **{question}**\n\n{closing}"
+    
+    memory.add_asked_question(question)
+    return message, question
+
+@bot.event
+async def on_ready():
+    print(f"🌟 {bot.user} has awakened and is observing with care...")
+    check_silence.start()
+
+@bot.event
+async def on_message(message):
+    if message.author.bot:
+        return
+    
+    # Track message activity
+    memory.update_last_message(message.channel.id)
+    
+    await bot.process_commands(message)
+
+@tasks.loop(minutes=CONFIG["check_interval_minutes"])
+async def check_silence():
+    """Periodically check for silent channels and intervene thoughtfully"""
+    
+    if is_quiet_hours():
+        return  # Respect quiet hours
+    
+    for guild in bot.guilds:
+        for channel in guild.text_channels:
+            # Skip if we don't have permission
+            if not channel.permissions_for(guild.me).send_messages:
+                continue
+            
+            last_message_time = memory.get_last_message_time(channel.id)
+            last_intervention_time = memory.get_last_intervention_time(channel.id)
+            
+            # Skip if no activity has ever been tracked
+            if not last_message_time:
+                continue
+            
+            # Check if enough time has passed since last message
+            silence_duration = datetime.now() - last_message_time
+            if silence_duration < timedelta(minutes=CONFIG["silence_threshold_minutes"]):
+                continue
+            
+            # Check cooldown since last intervention
+            if last_intervention_time:
+                cooldown = datetime.now() - last_intervention_time
+                if cooldown < timedelta(hours=CONFIG["engagement_cooldown_hours"]):
+                    continue
+            
+            # Send intervention message
+            try:
+                intervention_msg, question = craft_intervention_message()
+                await channel.send(intervention_msg)
+                memory.update_last_intervention(channel.id)
+                
+                # Track engagement after 1 hour
+                await asyncio.sleep(3600)
+                # Count responses (simplified - in production you'd track specific replies)
+                memory.track_engagement(channel.id, question, 0)
+                
+            except discord.Forbidden:
+                continue
+            except Exception as e:
+                print(f"Error sending message to {channel.name}: {e}")
+
+@bot.command(name="tone")
+async def set_tone(ctx, tone: str):
+    """Adjust the bot's communication style"""
+    valid_tones = ["playful", "serious", "introspective", "motivational"]
+    if tone.lower() not in valid_tones:
+        await ctx.send(f"Please choose from: {', '.join(valid_tones)}")
+        return
+    
+    memory.data["server_tone"][str(ctx.guild.id)] = tone.lower()
+    memory.save_memory()
+    await ctx.send(f"✨ I'll adjust my presence to be more **{tone}**. Thank you for guiding me.")
+
+@bot.command(name="pause")
+async def pause_bot(ctx):
+    """Pause the bot's interventions"""
+    check_silence.cancel()
+    await ctx.send("🌙 I'll step back and observe silently for now. Use `!resume` when you'd like me to re-engage.")
+
+@bot.command(name="resume")
+async def resume_bot(ctx):
+    """Resume the bot's interventions"""
+    if not check_silence.is_running():
+        check_silence.start()
+    await ctx.send("✨ I'm back and listening. I'll continue to hold space for meaningful conversations.")
+
+@bot.command(name="stats")
+async def show_stats(ctx):
+    """Show engagement statistics"""
+    channel_stats = memory.data["engagement_stats"].get(str(ctx.channel.id), [])
+    if not channel_stats:
+        await ctx.send("I haven't gathered enough data yet to share insights.")
+        return
+    
+    total_interventions = len(channel_stats)
+    avg_responses = sum(s["responses"] for s in channel_stats) / total_interventions if total_interventions > 0 else 0
+    
+    await ctx.send(f"📊 **Reflection Stats**\n"
+                   f"• Total prompts shared: {total_interventions}\n"
+                   f"• Average engagement: {avg_responses:.1f} responses\n"
+                   f"• Questions asked: {len(memory.data['asked_questions'])}")
+
+# Run the bot
+if __name__ == "__main__":
+    TOKEN = os.getenv("DISCORD_BOT_TOKEN")
+    if not TOKEN:
+        print("❌ Please set DISCORD_BOT_TOKEN environment variable")
+        print("Get your token from: https://discord.com/developers/applications")
+    else:
+        bot.run(TOKEN)
