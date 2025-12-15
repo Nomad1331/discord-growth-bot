@@ -60,7 +60,35 @@ class BotMemory:
         cutoff = datetime.now() - timedelta(days=days)
         for q in self.data["asked_questions"]:
             q_time = datetime.fromisoformat(q["timestamp"])
-            if q_time > cutoff and q["question"] == question:
+            if q_time > cutoff and q["question"].lower().strip() == question.lower().strip():
+                return True
+        return False
+    
+    def add_used_line(self, line_type, line_text):
+        """Track which opening/closing lines have been used"""
+        if "used_lines" not in self.data:
+            self.data["used_lines"] = {"opening": [], "closing": []}
+        
+        self.data["used_lines"][line_type].append({
+            "text": line_text,
+            "timestamp": datetime.now().isoformat()
+        })
+        
+        # Keep only last 20 of each type
+        if len(self.data["used_lines"][line_type]) > 20:
+            self.data["used_lines"][line_type] = self.data["used_lines"][line_type][-20:]
+        
+        self.save_memory()
+    
+    def line_was_used_recently(self, line_type, line_text, days=7):
+        """Check if a line was used in the past X days"""
+        if "used_lines" not in self.data:
+            return False
+        
+        cutoff = datetime.now() - timedelta(days=days)
+        for line in self.data["used_lines"].get(line_type, []):
+            line_time = datetime.fromisoformat(line["timestamp"])
+            if line_time > cutoff and line["text"].lower().strip() == line_text.lower().strip():
                 return True
         return False
     
@@ -217,6 +245,10 @@ def craft_intervention_message(guild=None):
             ping_text = f"{role.mention} "
     
     # Try to generate personalized opening/closing with AI
+    ai_success = False
+    opening = None
+    closing = None
+    
     try:
         API_URL = "https://api-inference.huggingface.co/models/mistralai/Mistral-7B-Instruct-v0.2"
         
@@ -231,7 +263,7 @@ Write 2 sentences (one observation, one invitation):"""
         response = requests.post(
             API_URL,
             headers={"Content-Type": "application/json"},
-            json={"inputs": prompt, "parameters": {"max_new_tokens": 100, "temperature": 0.8}},
+            json={"inputs": prompt, "parameters": {"max_new_tokens": 100, "temperature": 0.9, "do_sample": True}},
             timeout=10
         )
         
@@ -240,20 +272,50 @@ Write 2 sentences (one observation, one invitation):"""
             if isinstance(result, list) and len(result) > 0:
                 generated = result[0].get("generated_text", "")
                 lines = generated.split("Write 2 sentences")[-1].strip().split("\n")
-                lines = [l.strip('"\'') for l in lines if l.strip() and len(l.strip()) > 10]
+                lines = [l.strip('"\'').strip() for l in lines if l.strip() and len(l.strip()) > 10]
                 
                 if len(lines) >= 2:
                     opening = lines[0]
                     closing = lines[1]
-                    message = f"{ping_text}✨ {opening}\n\n💭 **{question}**\n\n{closing}"
-                    memory.add_asked_question(question)
-                    return message, question
+                    ai_success = True
+                    print(f"✅ AI generated unique opening/closing!")
+        else:
+            print(f"⚠️ Hugging Face API returned status {response.status_code}")
     except Exception as e:
-        print(f"AI message generation failed: {e}, using fallback")
+        print(f"⚠️ AI generation failed: {e}, using fallback templates")
     
-    # Fallback
-    opening = random.choice(OPENING_LINES)
-    closing = random.choice(CLOSING_INVITATIONS)
+    # Fallback to curated templates (with memory check)
+    if not ai_success or not opening or not closing:
+        print("📝 Using curated templates with memory check...")
+        
+        # Filter out recently used opening lines
+        available_openings = [
+            line for line in OPENING_LINES 
+            if not memory.line_was_used_recently("opening", line, days=7)
+        ]
+        
+        # If all have been used recently, reset and use all
+        if not available_openings:
+            print("🔄 All opening lines used recently, resetting pool")
+            available_openings = OPENING_LINES
+        
+        opening = random.choice(available_openings)
+        memory.add_used_line("opening", opening)
+        
+        # Filter out recently used closing lines
+        available_closings = [
+            line for line in CLOSING_INVITATIONS 
+            if not memory.line_was_used_recently("closing", line, days=7)
+        ]
+        
+        # If all have been used recently, reset and use all
+        if not available_closings:
+            print("🔄 All closing lines used recently, resetting pool")
+            available_closings = CLOSING_INVITATIONS
+        
+        closing = random.choice(available_closings)
+        memory.add_used_line("closing", closing)
+    
     message = f"{ping_text}✨ {opening}\n\n💭 **{question}**\n\n{closing}"
     
     memory.add_asked_question(question)
