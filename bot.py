@@ -577,28 +577,25 @@ def home():
 
 @app.route('/health')
 def health():
-    return {"status": "alive", "bot": bot.user.name if bot.user else "starting"}
+    bot_status = "ready" if bot.is_ready() else "starting"
+    return {"status": "alive", "bot": bot.user.name if bot.user else "starting", "bot_status": bot_status}
 
 @app.route('/heartbeat')
 def heartbeat():
-    """External services ping this to keep bot active"""
+    """External services ping this to keep bot active - simplified version"""
     # Log the heartbeat
-    print(f"💓 Heartbeat received at {datetime.now()}")
+    current_time = datetime.now()
+    print(f"💓 Heartbeat received at {current_time}")
     
-    # Force some activity to show Render we're active
-    # This triggers a small task that keeps the event loop busy
-    if bot.is_ready():
-        asyncio.create_task(heartbeat_task())
+    # Simple response without async complications
+    bot_status = "online" if bot.is_ready() else "offline"
     
-    return {"status": "alive", "heartbeat": datetime.now().isoformat()}
-
-async def heartbeat_task():
-    """Small task triggered by heartbeat to show activity"""
-    # Just a quick check - doesn't spam Discord
-    for guild in bot.guilds:
-        # Check if we need to do anything (lightweight operation)
-        pass
-    print("✅ Heartbeat task completed")
+    return {
+        "status": "alive", 
+        "heartbeat": current_time.isoformat(),
+        "bot_status": bot_status,
+        "message": "Bot is being kept awake by external pinger"
+    }
 
 def run_web():
     app.run(host='0.0.0.0', port=8080)
