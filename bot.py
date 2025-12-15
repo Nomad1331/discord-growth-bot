@@ -572,12 +572,12 @@ async def join_reflections(ctx):
         return
     
     if role in ctx.author.roles:
-        await ctx.send(f"✨ You're already in {role.mention}! You'll get pinged when I post reflection questions.")
+        await ctx.send(f"✨ You're already in **{role.name}**! You'll get pinged when I post reflection questions.")
         return
     
     try:
         await ctx.author.add_roles(role)
-        await ctx.send(f"🎉 You've joined {role.mention}! You'll now be notified when I post reflection questions. Use `!leavereflections` anytime to opt out.")
+        await ctx.send(f"🎉 You've joined **{role.name}**! You'll now be notified when I post reflection questions. Use `!leavereflections` anytime to opt out.")
     except discord.Forbidden:
         await ctx.send("❌ I don't have permission to assign roles. Ask a moderator to check my role permissions.")
     except Exception as e:
