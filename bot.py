@@ -125,7 +125,27 @@ class BotMemory:
 
 memory = BotMemory()
 
-# Question templates with multiple variations
+# Load content from files
+def load_content_from_file(filename, fallback_list):
+    """Load content from a file, one item per line. Falls back to hardcoded list if file missing."""
+    try:
+        filepath = os.path.join("content", filename)
+        if os.path.exists(filepath):
+            with open(filepath, 'r', encoding='utf-8') as f:
+                content = [line.strip() for line in f if line.strip() and not line.strip().startswith('#')]
+            if content:
+                print(f"✅ Loaded {len(content)} items from {filename}")
+                return content
+            else:
+                print(f"⚠️ {filename} is empty, using fallback")
+        else:
+            print(f"⚠️ {filename} not found, using fallback")
+    except Exception as e:
+        print(f"⚠️ Error loading {filename}: {e}, using fallback")
+    
+    return fallback_list
+
+# Question templates with multiple variations (FALLBACK - will be overridden by files)
 QUESTION_TEMPLATES = {
     "reflection": [
         "What's one small change you've made recently that quietly improved your life?",
@@ -164,7 +184,12 @@ QUESTION_TEMPLATES = {
     ]
 }
 
-OPENING_LINES = [
+# Flatten all questions into one list for fallback
+FALLBACK_QUESTIONS = []
+for category in QUESTION_TEMPLATES.values():
+    FALLBACK_QUESTIONS.extend(category)
+
+FALLBACK_OPENING_LINES = [
     "I've noticed things have quieted down — sometimes that means we're thinking deeply.",
     "The silence here feels contemplative. Maybe we're all processing something.",
     "It's been peaceful here lately. Sometimes the quietest moments hold the most growth.",
@@ -172,7 +197,7 @@ OPENING_LINES = [
     "The chat's been resting. Perhaps we're all gathering our thoughts.",
 ]
 
-CLOSING_INVITATIONS = [
+FALLBACK_CLOSING_INVITATIONS = [
     "If you're up for it, share one thing that's been on your mind lately. No pressure — just space.",
     "Feel free to drop a thought if something resonates. This is a judgment-free zone.",
     "If anything lands for you, share it. Even a small reflection can spark something beautiful.",
@@ -180,54 +205,25 @@ CLOSING_INVITATIONS = [
     "If you feel moved to respond, I'm listening. If not, that's perfectly okay too.",
 ]
 
+# Load content from files (or use fallback if files don't exist)
+ALL_QUESTIONS = load_content_from_file("questions.txt", FALLBACK_QUESTIONS)
+OPENING_LINES = load_content_from_file("opening_lines.txt", FALLBACK_OPENING_LINES)
+CLOSING_INVITATIONS = load_content_from_file("closing_lines.txt", FALLBACK_CLOSING_INVITATIONS)
+
 def is_quiet_hours():
     """Check if it's currently during quiet hours"""
     return False  # Always active for international servers
 
 def generate_ai_question():
-    """Generate a unique self-improvement question using free AI (Hugging Face)"""
+    """Generate a unique self-improvement question from file or fallback list"""
     
-    # Try to use free Hugging Face API first
-    try:
-        API_URL = "https://api-inference.huggingface.co/models/mistralai/Mistral-7B-Instruct-v0.2"
-        
-        prompt = """Generate one profound, thought-provoking self-improvement question. 
-Make it deeply personal and reflective. Examples of good questions:
-- "What's one small change you've made recently that quietly improved your life?"
-- "What pattern in your life are you trying to break right now?"
-- "What would change if you were more honest with yourself?"
-
-Generate ONE similar question (just the question, nothing else):"""
-
-        response = requests.post(
-            API_URL,
-            headers={"Content-Type": "application/json"},
-            json={"inputs": prompt, "parameters": {"max_new_tokens": 100, "temperature": 0.9}},
-            timeout=10
-        )
-        
-        if response.status_code == 200:
-            result = response.json()
-            if isinstance(result, list) and len(result) > 0:
-                generated = result[0].get("generated_text", "")
-                # Extract just the question
-                question = generated.split("Generate ONE similar question")[-1].strip()
-                question = question.split("\n")[0].strip('"\'')
-                
-                if len(question) > 20 and "?" in question:
-                    return question
-    except Exception as e:
-        print(f"AI generation failed: {e}, using fallback")
-    
-    # Fallback to curated questions
-    all_questions = []
-    for category in QUESTION_TEMPLATES.values():
-        all_questions.extend(category)
-    
-    available_questions = [q for q in all_questions if not memory.question_was_asked_recently(q)]
+    # Filter out recently asked questions
+    available_questions = [q for q in ALL_QUESTIONS if not memory.question_was_asked_recently(q)]
     
     if not available_questions:
-        available_questions = all_questions
+        # Reset if we've asked everything
+        print("🔄 All questions used recently, resetting pool")
+        available_questions = ALL_QUESTIONS
     
     return random.choice(available_questions)
 
@@ -249,40 +245,9 @@ def craft_intervention_message(guild=None):
     opening = None
     closing = None
     
-    try:
-        API_URL = "https://api-inference.huggingface.co/models/mistralai/Mistral-7B-Instruct-v0.2"
-        
-        prompt = f"""You're a wise, empathetic community presence. The chat has been quiet. Write a warm, brief observation about silence (1 sentence) and a gentle invitation to engage (1 sentence).
-
-Be authentic, not corporate. Examples:
-"I've noticed things have quieted down — sometimes that means we're thinking deeply."
-"If you're up for it, share one thing that's been on your mind lately. No pressure — just space."
-
-Write 2 sentences (one observation, one invitation):"""
-
-        response = requests.post(
-            API_URL,
-            headers={"Content-Type": "application/json"},
-            json={"inputs": prompt, "parameters": {"max_new_tokens": 100, "temperature": 0.9, "do_sample": True}},
-            timeout=10
-        )
-        
-        if response.status_code == 200:
-            result = response.json()
-            if isinstance(result, list) and len(result) > 0:
-                generated = result[0].get("generated_text", "")
-                lines = generated.split("Write 2 sentences")[-1].strip().split("\n")
-                lines = [l.strip('"\'').strip() for l in lines if l.strip() and len(l.strip()) > 10]
-                
-                if len(lines) >= 2:
-                    opening = lines[0]
-                    closing = lines[1]
-                    ai_success = True
-                    print(f"✅ AI generated unique opening/closing!")
-        else:
-            print(f"⚠️ Hugging Face API returned status {response.status_code}")
-    except Exception as e:
-        print(f"⚠️ AI generation failed: {e}, using fallback templates")
+    # Hugging Face free models keep getting discontinued, so using simple fallback
+    # If you want AI generation, consider using OpenAI API (paid) or keep templates
+    print("📝 Using curated templates with memory check (free AI models unreliable)...")
     
     # Fallback to curated templates (with memory check)
     if not ai_success or not opening or not closing:
@@ -527,7 +492,25 @@ async def set_check_interval(ctx, minutes: int = None):
     
     await ctx.send(f"ℹ️ The check interval is fixed at **1 minute** for optimal performance. You can adjust the silence threshold with `!setsilence [minutes]` instead.")
 
-@bot.command(name="bothelp")
+@bot.command(name="reloadcontent")
+async def reload_content(ctx):
+    """Reload content from files (Mods only)"""
+    if not is_mod(ctx):
+        await ctx.send("🔒 This command is only available to moderators.")
+        return
+    
+    global ALL_QUESTIONS, OPENING_LINES, CLOSING_INVITATIONS
+    
+    # Reload all content files
+    ALL_QUESTIONS = load_content_from_file("questions.txt", FALLBACK_QUESTIONS)
+    OPENING_LINES = load_content_from_file("opening_lines.txt", FALLBACK_OPENING_LINES)
+    CLOSING_INVITATIONS = load_content_from_file("closing_lines.txt", FALLBACK_CLOSING_INVITATIONS)
+    
+    await ctx.send(f"✅ **Content reloaded!**\n"
+                   f"• Questions: {len(ALL_QUESTIONS)}\n"
+                   f"• Opening lines: {len(OPENING_LINES)}\n"
+                   f"• Closing lines: {len(CLOSING_INVITATIONS)}\n\n"
+                   f"New content will be used in next intervention!")
 async def bot_help(ctx):
     """Show all available commands (Everyone can use)"""
     is_moderator = is_mod(ctx)
@@ -551,6 +534,7 @@ async def bot_help(ctx):
 • `!setsilence [minutes]` - Change silence detection threshold
 • `!setcooldown [hours]` - Change cooldown between interventions
 • `!setpingrole [role name]` - Change which role gets pinged
+• `!reloadcontent` - Reload questions/lines from content files
 """
     else:
         help_text += "\n_🔒 Additional moderator commands are available to server staff._"
@@ -572,12 +556,19 @@ async def join_reflections(ctx):
         return
     
     if role in ctx.author.roles:
-        await ctx.send(f"✨ You're already in **{role.name}**! You'll get pinged when I post reflection questions.")
+        await ctx.send(
+            f"✨ You're already in {role.mention}! You'll get pinged when I post reflection questions.",
+            allowed_mentions=discord.AllowedMentions.none()
+        )
         return
     
     try:
         await ctx.author.add_roles(role)
-        await ctx.send(f"🎉 You've joined **{role.name}**! You'll now be notified when I post reflection questions. Use `!leavereflections` anytime to opt out.")
+        # Use allowed_mentions to show role in color but not ping
+        await ctx.send(
+            f"🎉 You've joined {role.mention}! You'll now be notified when I post reflection questions. Use `!leavereflections` anytime to opt out.",
+            allowed_mentions=discord.AllowedMentions.none()
+        )
     except discord.Forbidden:
         await ctx.send("❌ I don't have permission to assign roles. Ask a moderator to check my role permissions.")
     except Exception as e:
@@ -603,7 +594,10 @@ async def leave_reflections(ctx):
     
     try:
         await ctx.author.remove_roles(role)
-        await ctx.send(f"👋 You've left {role.mention}. You won't be pinged anymore. Use `!joinreflections` if you change your mind!")
+        await ctx.send(
+            f"👋 You've left {role.mention}. You won't be pinged anymore. Use `!joinreflections` if you change your mind!",
+            allowed_mentions=discord.AllowedMentions.none()
+        )
     except discord.Forbidden:
         await ctx.send("❌ I don't have permission to remove roles. Ask a moderator to check my role permissions.")
     except Exception as e:
@@ -628,7 +622,10 @@ async def set_ping_role(ctx, *, role_name: str = None):
         return
     
     CONFIG["ping_role_name"] = role_name
-    await ctx.send(f"✨ Ping role set to {role.mention}! I'll ping this role when posting reflection questions.\n\nMembers can use `!joinreflections` to opt-in and `!leavereflections` to opt-out.")
+    await ctx.send(
+        f"✨ Ping role set to {role.mention}! I'll ping this role when posting reflection questions.\n\nMembers can use `!joinreflections` to opt-in and `!leavereflections` to opt-out.",
+        allowed_mentions=discord.AllowedMentions.none()
+    )
 
 # Dummy web server for Render's free tier (Discord bots don't need web ports)
 app = Flask('')
