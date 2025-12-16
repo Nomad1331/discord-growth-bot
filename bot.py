@@ -589,7 +589,11 @@ async def leave_reflections(ctx):
         return
     
     if role not in ctx.author.roles:
-        await ctx.send(f"You're not in {role.mention}, so there's nothing to leave!")
+        await ctx.send(
+            f"You're not in {role.mention}, so there's nothing to leave!",
+            allowed_mentions=discord.AllowedMentions(roles=False)
+        )
+
         return
     
     try:
