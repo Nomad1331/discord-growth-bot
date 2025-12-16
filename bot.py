@@ -558,16 +558,16 @@ async def join_reflections(ctx):
     if role in ctx.author.roles:
         await ctx.send(
             f"✨ You're already in {role.mention}! You'll get pinged when I post reflection questions.",
-            allowed_mentions=discord.AllowedMentions.none()
+            allowed_mentions=discord.AllowedMentions(roles=False)
         )
         return
     
     try:
         await ctx.author.add_roles(role)
-        # Use allowed_mentions to show role in color but not ping
+        # Suppress role ping by explicitly disabling role mentions
         await ctx.send(
             f"🎉 You've joined {role.mention}! You'll now be notified when I post reflection questions. Use `!leavereflections` anytime to opt out.",
-            allowed_mentions=discord.AllowedMentions.none()
+            allowed_mentions=discord.AllowedMentions(roles=False)
         )
     except discord.Forbidden:
         await ctx.send("❌ I don't have permission to assign roles. Ask a moderator to check my role permissions.")
@@ -596,7 +596,7 @@ async def leave_reflections(ctx):
         await ctx.author.remove_roles(role)
         await ctx.send(
             f"👋 You've left {role.mention}. You won't be pinged anymore. Use `!joinreflections` if you change your mind!",
-            allowed_mentions=discord.AllowedMentions.none()
+            allowed_mentions=discord.AllowedMentions(roles=False)
         )
     except discord.Forbidden:
         await ctx.send("❌ I don't have permission to remove roles. Ask a moderator to check my role permissions.")
@@ -624,7 +624,7 @@ async def set_ping_role(ctx, *, role_name: str = None):
     CONFIG["ping_role_name"] = role_name
     await ctx.send(
         f"✨ Ping role set to {role.mention}! I'll ping this role when posting reflection questions.\n\nMembers can use `!joinreflections` to opt-in and `!leavereflections` to opt-out.",
-        allowed_mentions=discord.AllowedMentions.none()
+        allowed_mentions=discord.AllowedMentions(roles=False)
     )
 
 # Dummy web server for Render's free tier (Discord bots don't need web ports)
